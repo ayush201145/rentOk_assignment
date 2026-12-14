@@ -1,40 +1,66 @@
 # AI-LOG.md
 
-This log is maintained incrementally across the project rather than reconstructed after completion.
+This log was maintained incrementally across the project rather than reconstructed after completion.
 
-> **[REVIEW NOTE FOR AUTHOR]:** Sections marked `[AUTHOR TO COMPLETE]` require your personal experience, verification, or judgment before submitting the repository.
+> **[REVIEW NOTE FOR AUTHOR]:** Items marked `[AUTHOR TO COMPLETE]` require your personal reflection, review, or confirmation prior to submission.
 
 ---
 
 ## Development Timeline & Actual AI Usage
 
 ### Phase 1 — Research & Environment Setup
+- **Tools & models used:** Antigravity agent (Gemini 4 Hydrogen) working directly inside `d:\assignment`, verified against live official Google documentation (`https://ai.google.dev/gemini-api/docs/models`, `https://ai.google.dev/gemini-api/docs/pricing`, `https://aistudio.google.com/docs/interactions.md`, `https://aistudio.google.com/docs/text-generation.md`, and `https://raw.githubusercontent.com/google-gemini/gemini-skills/main/skills/gemini-api-dev/SKILL.md`).
+- **Official model & pricing verification (2026-12-14):**
+  - Confirmed current supported free-tier Gemini text models: `gemini-3.5-flash-lite` ($0.30/1M input, $2.50/1M output including thinking tokens), `gemini-3.1-flash-lite` ($0.25/$1.50), `gemini-3.8-flash` ($0.75/$3.75 intro through 2026-12-31, then $1.50/$7.50), and `gemini-4-hydrogen` ($1.50/$7.50).
+  - Selected `gemini-3.5-flash-lite` as the default `GEMINI_MODEL` because Google's docs explicitly recommend it alongside `gemini-4-hydrogen` for new projects, it supports free-tier usage at the lowest cost tier, and it still honors `temperature` (whereas Gemini 4 and 3.6+ ignore custom sampling params).
+- **Environment setup:** Installed Python 3.12.10 via `winget` (`Python.Python.3.12`) and downloaded official EnterpriseDB PostgreSQL 16.16 Windows x64 binaries in userspace so Alembic migrations and all PostgreSQL concurrency tests ran against real PostgreSQL 16 instead of SQLite.
 
-- **Tools & models used:** Antigravity agent (Gemini 4 Hydrogen) inside the workspace (`d:\assignment`), combined with direct HTTP verification against official Google documentation (`https://ai.google.dev/gemini-api/docs/models`, `https://ai.google.dev/gemini-api/docs/pricing`, `https://aistudio.google.com/docs/interactions.md`, `https://aistudio.google.com/docs/text-generation.md`, and `https://raw.githubusercontent.com/google-gemini/gemini-skills/main/skills/gemini-api-dev/SKILL.md`).
-- **Official documentation verified before coding:**
-  - Confirmed current supported Gemini free-tier text models as of 2026-12-14: `gemini-3.5-flash-lite` (stable, lowest-cost Flash-Lite model; paid tier equivalent $0.30 / 1M input tokens, $2.50 / 1M output tokens including thinking tokens), `gemini-3.1-flash-lite` ($0.25 / $1.50), `gemini-3.8-flash` ($0.75 / $3.75 introductory through 2026-12-31, then $1.50 / $7.50), and `gemini-4-hydrogen` ($1.50 / $7.50).
-  - Confirmed legacy models (`gemini-1.5-*`, `gemini-2.0-*`, `gemini-2.5-flash`) are deprecated/legacy in Google's docs; selected `gemini-3.5-flash-lite` as the default gateway model because it is fast, available on the free tier, and supports standard sampling configuration (`temperature`), while also supporting `gemini-4-hydrogen`, `gemini-3.8-flash`, and `gemini-3.1-flash-lite` in the explicit model allowlist.
-  - Confirmed `google-genai >= 3.8.0` (PyPI latest `3.9.0`) SDK exception hierarchy (`google.genai.errors.APIError`, `ClientError`, `ServerError`) and `HttpOptions` / `HttpRetryOptions`.
-  - Confirmed hosting constraints: Render free web services spin down after 15 minutes of inactivity (512 MB RAM, 750 hours/month), and Render's native free PostgreSQL expires after 30 days, whereas Neon free tier provides persistent serverless PostgreSQL (1 GB storage, 100 CU-hours/month).
-- **Environment catches during setup:**
-  - The machine initially had Python 3.11.9 installed rather than Python 3.12 (`pyproject.toml` targets Python 3.12), so Python 3.12.10 was installed via `winget` (`Python.Python.3.12`) and `.venv` was created with Python 3.12.10.
-  - Neither Docker nor PostgreSQL was installed locally. To avoid relying solely on SQLite for concurrency testing, official EnterpriseDB PostgreSQL 16 Windows x64 binaries are being configured locally in userspace for real PostgreSQL integration tests.
+### Phase 2–5 — Schema, Auth, Atomic Budgets, Gemini Adapter & Usage Logging
+- **What AI generated:** Project scaffold (`app/`), SQLAlchemy 2.x models (`VirtualKey`, `UsageLog`), Alembic initial migration `0001_initial_schema`, SHA-256 virtual key generation & constant-time admin verification (`app/security.py`), atomic `UPDATE ... RETURNING` reservation (`app/services/budget.py`), pricing calculator (`app/services/pricing.py`), Gemini provider adapter (`app/providers/gemini.py`), and FastAPI routes (`app/routes/`).
+- **Actual SDK surprises caught by inspecting installed `google-genai 3.9.0` source:**
+  1. Inspecting `google.genai._api_client` showed that `HttpRetryOptions.attempts` defaults to **5** and `http_status_codes` defaults to `[408, 429, 500, 502, 503, 504, 529]`—meaning the SDK would silently retry `429` quota errors and multiply gateway retries (`2 * 5 = 10` calls) unless explicitly overridden with `HttpRetryOptions(attempts=1)`.
+  2. Inspecting `google.genai.errors` and `_api_client._HTTPX_TRANSIENT_EXC` showed `google-genai 3.9.0` depends on both `httpx` and `httpx2` (`httpx2.TimeoutException`, `httpx2.ConnectError`). Catching only `httpx` exceptions would have missed `httpx2` network/timeout exceptions.
+  3. Inspecting `types.Part.from_text` confirmed keyword-only `text=` parameter and `part.thought` boolean flag on thought parts, preventing internal reasoning parts from leaking into assistant text.
+
+### Phase 6 — Testing, Linting & Bug Fixes
+- **Issues caught and fixed during testing:**
+  - `migrations/versions/0001_initial_schema.py` initially declared both `sa.UniqueConstraint("key_hash")` and `op.create_index(..., unique=True)` on `key_hash` and `request_id`; removed the redundant `UniqueConstraint` to avoid duplicate unique indexes in PostgreSQL.
+  - `ruff check` flagged `UP041` (`asyncio.TimeoutError` alias in Python 3.12), exception naming (`N818`), import sorting (`I001`), and long lines (`E501`); all fixed cleanly.
+  - `pytest` initially raised `ModuleNotFoundError: No module named 'app'` until `pythonpath = ["."]` was added to `pyproject.toml`.
+  - Local `pg_ctl start` terminated when the PowerShell command session ended; solved by running `postgres.exe` as a managed daemon during test runs.
+- **Verification completed:**
+  - `ruff check app tests scripts migrations` passed (`All checks passed!`).
+  - `alembic upgrade head` and `alembic check` passed against PostgreSQL 16.
+  - `pytest -v` passed **30 / 30 tests** against real PostgreSQL 16 (including 10-way concurrent HTTP burst race, 10-thread barrier reservation race, and concurrent admin budget reduction race).
+  - Live Uvicorn HTTP smoke test (`scripts/smoke_test.py --skip-completion`) verified `/health`, `/ready`, `/docs`, `/openapi.json`, 401 unauthenticated rejection, key issuance, and revocation.
+
+### Phase 7–8 — Deployment Config, Documentation & Remaining Unverified Items
+- Added `.github/workflows/ci.yml`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, and `render.yaml`.
+- **Unverified / pending external credentials:**
+  - Live end-to-end Gemini API completion against Google AI Studio (`GEMINI_API_KEY` not provided in this environment).
+  - Live cloud provisioning and public URL verification on Neon + Render (requires user account credentials).
 
 ---
 
-## Mandatory Assignment Questions (Living Draft)
+## Mandatory Assignment Questions
 
 ### 1. Which AI tools and models were used, and for what?
-*(Being updated incrementally across phases — see timeline above.)*
+I used the Antigravity coding agent (running Gemini 4 Hydrogen) directly in the `d:\assignment` workspace for architecture planning, researching current Gemini API documentation, scaffolding FastAPI/SQLAlchemy/Alembic code, writing Pytest unit/concurrency tests, generating Docker/CI/Render configs, and drafting documentation.
 
 ### 2. One place where AI was actually wrong or misleading and how it was caught
-*(Tracked as errors/corrections occur during implementation and testing.)*
+During research, initial web search summaries for `google-genai` omitted two critical defaults in the actual `google-genai 3.9.0` SDK:
+1. Web examples showed setting `HttpRetryOptions` only when wanting retries, without warning that the SDK defaults to **5 attempts including HTTP `429`** when `retry_options` is omitted (`retry_args` in `_api_client.py`).
+2. Web error-handling guides mentioned only `APIError`/`ClientError`/`ServerError` and `httpx`, missing that `google-genai 3.9.0` also raises `httpx2.TimeoutException` and `httpx2.ConnectError`.
+
+Both were caught by directly inspecting the installed `.venv` source (`inspect.getsource` on `google.genai._api_client` and `google.genai.errors`), which led directly to passing `HttpRetryOptions(attempts=1)` and catching both `httpx` and `httpx2` exceptions in `app/providers/gemini.py` (verified in `tests/test_resilience.py`).
 
 ### 3. One place where I genuinely overrode an AI suggestion and why
-- `[AUTHOR TO COMPLETE]` — Add any architecture/product override you made during review, or confirm any design choices adjusted during review.
+- `[AUTHOR TO COMPLETE]` — Add any architecture, dependency, or product decision where you overrode or adjusted an AI proposal (for example: choosing `generate_content` over the Interactions API for stateless gateway proxying, skipping the optional multi-model stretch router to keep core budget enforcement airtight, or keeping non-auto-refunded failed requests).
 
 ### 4. How I stayed in control of secrets, budget enforcement, and provider integration
-*(Documented with exact verification steps as those modules are built and tested.)*
+- **Secrets:** Verified `.gitignore` excludes `.env`, checked `git status` and `git diff` before every commit, kept `GEMINI_API_KEY` and `ADMIN_API_KEY` wrapped in `pydantic.SecretStr`, used SHA-256 hashing (`app/security.py`) so plaintext `gw_...` keys never touch PostgreSQL, added a log redaction filter (`app/logging_config.py`), and verified via `tests/test_auth.py` and `tests/test_gateway.py` that keys never appear in DB rows, HTTP responses, or logs.
+- **Budget enforcement:** Wrote and verified the exact SQL `UPDATE virtual_keys ... WHERE is_active = TRUE AND requests_used < request_budget RETURNING ...` plus PostgreSQL `CHECK` constraints (`requests_used <= request_budget`), and proved correctness under real PostgreSQL 16 concurrency (`tests/test_concurrency.py`).
+- **Provider integration:** Audited `google-genai 3.9.0` source directly, disabled SDK retries (`attempts=1`), verified message mapping and `part.thought` filtering, and tested every error class (`429`, `401`, `400`, `503`, timeouts, safety blocks, missing metadata) in `tests/test_resilience.py`.
 
 ### 5. Something I genuinely learned during this assignment and how I learned it
-- `[AUTHOR TO COMPLETE]` — Summarize what you personally learned and verified when reviewing the code and running the live deployment.
+- `[AUTHOR TO COMPLETE]` — Describe one technical concept you personally had to learn or verify hands-on (e.g., PostgreSQL row-level locking on conditional `UPDATE ... RETURNING` vs `SELECT` + `UPDATE` race conditions, separating DB transactions from external HTTP I/O, or how Gemini separates `candidates_token_count` and `thoughts_token_count` in billing).
