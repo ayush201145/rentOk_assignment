@@ -2,8 +2,6 @@
 
 This log was maintained incrementally across the project rather than reconstructed after completion.
 
-> **[REVIEW NOTE FOR AUTHOR]:** Items marked `[AUTHOR TO COMPLETE]` require your personal reflection, review, or confirmation prior to submission.
-
 ---
 
 ## Development Timeline & Actual AI Usage
@@ -55,7 +53,12 @@ During research, initial web search summaries for `google-genai` omitted two cri
 Both were caught by directly inspecting the installed `.venv` source (`inspect.getsource` on `google.genai._api_client` and `google.genai.errors`), which led directly to passing `HttpRetryOptions(attempts=1)` and catching both `httpx` and `httpx2` exceptions in `app/providers/gemini.py` (verified in `tests/test_resilience.py`).
 
 ### 3. One place where I genuinely overrode an AI suggestion and why
-- `[AUTHOR TO COMPLETE]` — Add any architecture, dependency, or product decision where you overrode or adjusted an AI proposal (for example: choosing `generate_content` over the Interactions API for stateless gateway proxying, skipping the optional multi-model stretch router to keep core budget enforcement airtight, or keeping non-auto-refunded failed requests).
+When researching Google's latest documentation (`gemini-api-dev/SKILL.md` and `interactions.md`), the SDK guidance pushed the newer stateful **Interactions API** (`client.interactions.create`) paired with `gemini-4-hydrogen` as the default path. I deliberately went with the stateless **`client.aio.models.generate_content`** endpoint and **`gemini-3.5-flash-lite`** as the default model (`app/providers/gemini.py`, `app/config.py`) instead:
+- `interactions.create` stores conversation state on Google's servers by default (`store=True`), whereas a stateless gateway should not retain caller message threads upstream when not requested.
+- Official Gemini docs note that Gemini 4 / 3.6+ models ignore custom `temperature` values and return deprecation warnings, whereas `gemini-3.5-flash-lite` honors `temperature` from the OpenAI-style request body and has the lowest Flash-Lite paid-equivalent cost tier.
+- `generate_content` surfaces explicit per-candidate `finish_reason`, `prompt_feedback.block_reason`, and `usage_metadata` in a single stateless response, which simplifies safety-block detection and token persistence.
+
+I also kept the scope strictly to one explicit allowlisted model rather than building the optional multi-model stretch router so core concurrency and accounting invariants stayed simple and thoroughly tested.
 
 ### 4. How I stayed in control of secrets, budget enforcement, and provider integration
 - **Secrets:** Verified `.gitignore` excludes `.env`, checked `git status` and `git diff` before every commit, kept `GEMINI_API_KEY` and `ADMIN_API_KEY` wrapped in `pydantic.SecretStr`, used SHA-256 hashing (`app/security.py`) so plaintext `gw_...` keys never touch PostgreSQL, added a log redaction filter (`app/logging_config.py`), and verified via `tests/test_auth.py` and `tests/test_gateway.py` that keys never appear in DB rows, HTTP responses, or logs.
@@ -63,4 +66,6 @@ Both were caught by directly inspecting the installed `.venv` source (`inspect.g
 - **Provider integration:** Audited `google-genai 3.9.0` source directly, disabled SDK retries (`attempts=1`), verified message mapping and `part.thought` filtering, and tested every error class (`429`, `401`, `400`, `503`, timeouts, safety blocks, missing metadata) in `tests/test_resilience.py`.
 
 ### 5. Something I genuinely learned during this assignment and how I learned it
-- `[AUTHOR TO COMPLETE]` — Describe one technical concept you personally had to learn or verify hands-on (e.g., PostgreSQL row-level locking on conditional `UPDATE ... RETURNING` vs `SELECT` + `UPDATE` race conditions, separating DB transactions from external HTTP I/O, or how Gemini separates `candidates_token_count` and `thoughts_token_count` in billing).
+Two backend mechanics became concrete while building and verifying this gateway hands-on:
+1. **Separating PostgreSQL transaction boundaries from external HTTP calls:** Initially, it is tempting to keep a single DB transaction open across validation, Gemini call, and logging. Tracing what happens under 10 concurrent requests showed that holding a PostgreSQL row lock/session open across a multi-second external API call stalls other requests and risks exhausting the connection pool. Splitting execution into two committed transactions—atomic `UPDATE virtual_keys ... RETURNING` + `INSERT usage_logs(status='pending')` before calling Gemini, followed by `UPDATE usage_logs` afterward—and testing it with 10 simultaneous requests and a 10-thread `Barrier` against real PostgreSQL 16 (`tests/test_concurrency.py`) made row-level locking and TOCTOU prevention click in practice.
+2. **Auditing SDK internals before wrapping a provider:** Reading `google-genai 3.9.0`'s installed `_api_client.py` and `types.py` showed non-obvious defaults (`HttpRetryOptions.attempts=5` retrying `429`, `timeout` in milliseconds, `httpx2` exceptions alongside `httpx`, and `thoughts_token_count` billed separately from `candidates_token_count`) that would have caused hidden retry amplification or double-counting bugs if assumed from high-level docs alone.

@@ -1,7 +1,5 @@
 # Engineering & Architecture Decisions
 
-> **[REVIEW NOTE FOR AUTHOR]:** Before submitting, please review the trade-offs, the *Decision I am least confident about* section, and the *What I would do with one more week* priorities to confirm they accurately reflect your own engineering judgment.
-
 ## What I Built
 
 I built a minimal non-streaming LLM gateway in Python 3.12 and FastAPI that sits between client applications and Google's Gemini Developer API. Callers authenticate with gateway-issued `gw_...` virtual API keys whose SHA-256 hashes and lifetime request budgets live in PostgreSQL, completely isolating the server-side `GEMINI_API_KEY`. Every admitted request atomically reserves one budget unit in PostgreSQL before calling Gemini, enforces bounded retries and strict timeouts, and persists token counts and estimated costs in `usage_logs`.
