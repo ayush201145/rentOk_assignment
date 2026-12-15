@@ -129,14 +129,17 @@ def test_secret_redacting_log_filter_masks_keys_and_bearer_tokens() -> None:
     raw = (
         "Authorization: Bearer super-secret-admin-token "
         "key=gw_abcdef1234567890abcdef123456 "
-        "gemini=AIzaSyDummySecretValue1234567890"
+        "gemini=AIzaSyDummySecretValue1234567890 "
+        "aq_key=AQ.Ab8DummySecretValue1234567890"
     )
     masked = redact_sensitive_text(raw)
     assert "super-secret-admin-token" not in masked
     assert "gw_abcdef1234567890abcdef123456" not in masked
     assert "AIzaSyDummySecretValue1234567890" not in masked
+    assert "AQ.Ab8DummySecretValue1234567890" not in masked
     assert "gw_***REDACTED***" in masked
     assert "AIza***REDACTED***" in masked
+    assert "AQ.***REDACTED***" in masked
 
     record = logging.LogRecord(
         name="test",
@@ -182,4 +185,39 @@ async def test_explicit_allowlist_model_parameter(
         assert blocked.json()["error"]["code"] == "unsupported_model"
 
     assert len(fake_provider.calls) == 1
+
+
+def test_settings_load_empty_and_csv_lists_from_dotenv(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in (
+        "DATABASE_URL",
+        "ADMIN_API_KEY",
+        "GEMINI_MODEL",
+        "ALLOWED_GEMINI_MODELS",
+        "CORS_ALLOWED_ORIGINS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "ADMIN_API_KEY=test-admin-secret",
+                "DATABASE_URL=postgres://user:pass@db.example.com:5432/postgres?sslmode=require",
+                "GEMINI_MODEL=gemini-3.5-flash-lite",
+                "ALLOWED_GEMINI_MODELS=gemini-3.5-flash-lite,gemini-4-hydrogen",
+                "CORS_ALLOWED_ORIGINS=",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    loaded = Settings(_env_file=env_file)
+    assert loaded.CORS_ALLOWED_ORIGINS == []
+    assert loaded.ALLOWED_GEMINI_MODELS == ["gemini-3.5-flash-lite", "gemini-4-hydrogen"]
+    assert (
+        loaded.DATABASE_URL
+        == "postgresql+psycopg://user:pass@db.example.com:5432/postgres?sslmode=require"
+    )
 

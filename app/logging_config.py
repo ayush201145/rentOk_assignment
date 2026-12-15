@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 _SECRET_PATTERNS = (
     re.compile(r"gw_[A-Za-z0-9_-]{12,}"),
     re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
+    re.compile(r"AQ\.[0-9A-Za-z_.-]{16,}"),
     re.compile(r"(Bearer\s+)[^\s\"']+", re.IGNORECASE),
 )
 
@@ -17,7 +18,8 @@ def redact_sensitive_text(text: str) -> str:
     masked = text
     masked = _SECRET_PATTERNS[0].sub("gw_***REDACTED***", masked)
     masked = _SECRET_PATTERNS[1].sub("AIza***REDACTED***", masked)
-    masked = _SECRET_PATTERNS[2].sub(r"\1***REDACTED***", masked)
+    masked = _SECRET_PATTERNS[2].sub("AQ.***REDACTED***", masked)
+    masked = _SECRET_PATTERNS[3].sub(r"\1***REDACTED***", masked)
     return masked
 
 

@@ -32,11 +32,16 @@ This log was maintained incrementally across the project rather than reconstruct
   - `pytest -v` passed **30 / 30 tests** against real PostgreSQL 16 (including 10-way concurrent HTTP burst race, 10-thread barrier reservation race, and concurrent admin budget reduction race).
   - Live Uvicorn HTTP smoke test (`scripts/smoke_test.py --skip-completion`) verified `/health`, `/ready`, `/docs`, `/openapi.json`, 401 unauthenticated rejection, key issuance, and revocation.
 
-### Phase 7–8 — Deployment Config, Documentation & Remaining Unverified Items
+### Phase 7–8 — Deployment Config, Live Integration Verification & Documentation
 - Added `.github/workflows/ci.yml`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, and `render.yaml`.
-- **Unverified / pending external credentials:**
-  - Live end-to-end Gemini API completion against Google AI Studio (`GEMINI_API_KEY` not provided in this environment).
-  - Live cloud provisioning and public URL verification on Neon + Render (requires user account credentials).
+- **Live integration bugs caught & fixed when wiring real credentials (2026-12-15):**
+  1. Booting `uvicorn app.main:app` against a real `.env` file uncovered a `pydantic-settings` startup crash (`SettingsError: error parsing value for field "CORS_ALLOWED_ORIGINS"` -> `JSONDecodeError`) because `pydantic-settings` attempts `json.loads()` on `list[str]` fields before `@field_validator(..., mode="before")` runs. Fixed in `app/config.py` using `Annotated[list[str], NoDecode]` plus a regression test in `tests/test_gateway.py`.
+  2. Verified the live Gemini API key (`AQ.` prefix) and expanded `app/logging_config.py`'s `SecretRedactingFilter` regexes to redact `AQ.` credentials alongside `gw_` and `AIza` keys.
+  3. Made `scripts/smoke_test.py` revoke temporary smoke-test keys inside a `finally` block so failed smoke runs never leave active test keys behind.
+- **Live end-to-end verification completed:**
+  - Ran `alembic upgrade head` and `alembic check` against the live remote PostgreSQL database (`db.prisma.io`).
+  - Observed both real upstream `503` retry recovery/error mapping and live `gemini-3.5-flash-lite` completion via `scripts/smoke_test.py`: `/health`, `/ready`, `401` rejection, key creation, live completion (`39` total tokens, `$0.00006450` paid-tier equivalent), `429 budget_exhausted`, PostgreSQL usage persistence, and soft revocation all succeeded.
+- **Remaining item:** Live Render web service hosting URL still requires deploying from the Render dashboard using your account access.
 
 ---
 

@@ -51,56 +51,67 @@ def main() -> int:
         virtual_key = key_data["api_key"]
         print(f"[OK] Issued virtual key {key_data['key_prefix']} (budget=1)")
 
-        if not args.skip_completion:
-            # 4. Real Gemini completion
-            comp = client.post(
-                f"{base}/v1/chat/completions",
-                headers={"Authorization": f"Bearer {virtual_key}"},
-                json={
-                    "messages": [
-                        {"role": "system", "content": "Answer in one short sentence."},
-                        {"role": "user", "content": "What does a PostgreSQL index do?"},
-                    ],
-                    "temperature": 0.2,
-                    "max_tokens": 64,
-                },
-            )
-            assert comp.status_code == 200, f"Completion failed: {comp.status_code} {comp.text}"
-            comp_json = comp.json()
-            print(f"[OK] Live completion succeeded (model={comp_json['model']})")
+        try:
+            if not args.skip_completion:
+                # 4. Real Gemini completion
+                comp = client.post(
+                    f"{base}/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {virtual_key}"},
+                    json={
+                        "messages": [
+                            {"role": "system", "content": "Answer in one short sentence."},
+                            {"role": "user", "content": "What does a PostgreSQL index do?"},
+                        ],
+                        "temperature": 0.2,
+                        "max_tokens": 64,
+                    },
+                )
+                assert comp.status_code == 200, (
+                    f"Completion failed: {comp.status_code} {comp.text}"
+                )
+                comp_json = comp.json()
+                print(f"[OK] Live completion succeeded (model={comp_json['model']})")
 
-            # 5. Budget exhaustion check
-            exhausted = client.post(
-                f"{base}/v1/chat/completions",
-                headers={"Authorization": f"Bearer {virtual_key}"},
-                json={"messages": [{"role": "user", "content": "Second request should block."}]},
-            )
-            assert exhausted.status_code == 429, (
-                f"Expected 429 budget_exhausted, got {exhausted.status_code} {exhausted.text}"
-            )
-            assert exhausted.json()["error"]["code"] == "budget_exhausted"
-            print("[OK] Over-budget request blocked with 429 budget_exhausted")
+                # 5. Budget exhaustion check
+                exhausted = client.post(
+                    f"{base}/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {virtual_key}"},
+                    json={
+                        "messages": [
+                            {"role": "user", "content": "Second request should block."}
+                        ]
+                    },
+                )
+                assert exhausted.status_code == 429, (
+                    f"Expected 429 budget_exhausted, got {exhausted.status_code} {exhausted.text}"
+                )
+                assert exhausted.json()["error"]["code"] == "budget_exhausted"
+                print("[OK] Over-budget request blocked with 429 budget_exhausted")
 
-            # 6. Usage persistence check
-            usage = client.get(
-                f"{base}/v1/usage",
-                headers={"Authorization": f"Bearer {virtual_key}"},
+                # 6. Usage persistence check
+                usage = client.get(
+                    f"{base}/v1/usage",
+                    headers={"Authorization": f"Bearer {virtual_key}"},
+                )
+                assert usage.status_code == 200, (
+                    f"/v1/usage failed: {usage.status_code} {usage.text}"
+                )
+                summary = usage.json()["summary"]
+                assert summary["total_admitted_requests"] == 1
+                print(
+                    f"[OK] Usage persisted: tokens={summary['total_tokens']}, "
+                    f"paid_equiv=${summary['equivalent_paid_cost_usd']}"
+                )
+        finally:
+            # 7. Always revoke smoke-test key
+            revoked = client.delete(
+                f"{base}/admin/keys/{key_id}",
+                headers={"Authorization": f"Bearer {admin_key}"},
             )
-            assert usage.status_code == 200, f"/v1/usage failed: {usage.status_code} {usage.text}"
-            summary = usage.json()["summary"]
-            assert summary["total_admitted_requests"] == 1
-            print(
-                f"[OK] Usage persisted: tokens={summary['total_tokens']}, "
-                f"paid_equiv=${summary['equivalent_paid_cost_usd']}"
+            assert revoked.status_code == 200, (
+                f"Revoke failed: {revoked.status_code} {revoked.text}"
             )
-
-        # 7. Revoke smoke-test key
-        revoked = client.delete(
-            f"{base}/admin/keys/{key_id}",
-            headers={"Authorization": f"Bearer {admin_key}"},
-        )
-        assert revoked.status_code == 200, f"Revoke failed: {revoked.status_code} {revoked.text}"
-        print("[OK] Revoked temporary smoke-test key")
+            print("[OK] Revoked temporary smoke-test key")
 
     return 0
 

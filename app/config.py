@@ -1,10 +1,12 @@
 """Application configuration and environment validation."""
 
+import json
 from functools import lru_cache
+from typing import Annotated
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
@@ -47,7 +49,7 @@ class Settings(BaseSettings):
 
     GEMINI_API_KEY: SecretStr | None = None
     GEMINI_MODEL: str = DEFAULT_GEMINI_MODEL
-    ALLOWED_GEMINI_MODELS: list[str] = Field(default_factory=list)
+    ALLOWED_GEMINI_MODELS: Annotated[list[str], NoDecode] = Field(default_factory=list)
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/llm_gateway"
     ADMIN_API_KEY: SecretStr = Field(default=SecretStr(""))
 
@@ -60,7 +62,7 @@ class Settings(BaseSettings):
 
     LOG_LEVEL: str = "INFO"
     APP_ENV: str = "development"
-    CORS_ALLOWED_ORIGINS: list[str] = Field(default_factory=list)
+    CORS_ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     @field_validator("DATABASE_URL")
     @classmethod
@@ -84,7 +86,14 @@ class Settings(BaseSettings):
         if value is None or value == "":
             return []
         if isinstance(value, str):
-            return [item.strip() for item in value.split(",") if item.strip()]
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    return [str(item).strip() for item in parsed if str(item).strip()]
+            return [item.strip() for item in stripped.split(",") if item.strip()]
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("Expected comma-separated string or list.")
